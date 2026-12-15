@@ -1,6 +1,9 @@
 #!/bin/bash
 # Runs after feeds are installed and .config is assembled, before make world.
-# 25.12.6 keeps mt76 in the core tree at package/kernel/mt76.
+# 25.12.6 keeps mt76 in the core tree: package/kernel/mt76 holds only the
+# Makefile. The OpenWrt build fetches the source into build_dir and applies
+# everything in package/kernel/mt76/patches/ there, so the patch is dropped
+# into patches/ and the build applies it (and fails the job if it cannot).
 set -euo pipefail
 
 MT76="$BUILD_ROOT/package/kernel/mt76"
@@ -9,8 +12,9 @@ if [ ! -f "$MT76/Makefile" ]; then
   exit 1
 fi
 
+PATCH_FILE="$MT76/patches/999-mt7615-ext-pa-5g-target-power.patch"
 mkdir -p "$MT76/patches"
-cat > "$MT76/patches/999-mt7615-ext-pa-5g-target-power.patch" <<'PATCH_EOF'
+cat > "$PATCH_FILE" <<'PATCH_EOF'
 --- a/mt7615/eeprom.c
 +++ b/mt7615/eeprom.c
 @@ -7,7 +7,8 @@
@@ -98,7 +102,22 @@ PATCH_EOF
 sed -i -E 's/^PKG_RELEASE:=.*/PKG_RELEASE:=9/' "$MT76/Makefile"
 grep -nE '^PKG_RELEASE|^PKG_SOURCE_VERSION' "$MT76/Makefile"
 
-# fails the job now if the patch does not apply to the shipped source
-( cd "$MT76" && patch -p1 --dry-run < patches/999-mt7615-ext-pa-5g-target-power.patch )
+# Sanity check: fetch just the one file the patch touches, from the exact
+# mt76 commit the Makefile pins, and check the patch against it. There is no
+# source in the package dir to patch at this point. A failure here is only a
+# warning - the real gate is the post-build check of the compiled .ko.
+SRC_VER="$(sed -nE 's/^PKG_SOURCE_VERSION:=(.*)/\1/p' "$MT76/Makefile" | tr -d '\r' | head -n 1)"
+CHECK_DIR="$(mktemp -d)"
+echo "mt76 source commit: ${SRC_VER:-unknown}"
+if [ -n "$SRC_VER" ] && mkdir -p "$CHECK_DIR/mt7615" \
+   && curl -fsSL --retry 3 -o "$CHECK_DIR/mt7615/eeprom.c" \
+        "https://raw.githubusercontent.com/openwrt/mt76/$SRC_VER/mt7615/eeprom.c" \
+   && ( cd "$CHECK_DIR" && git apply --check "$PATCH_FILE" ); then
+  echo "ok: patch applies cleanly to mt76 $SRC_VER"
+else
+  echo "WARNING: could not confirm the patch against mt76 ${SRC_VER:-unknown} now;" >&2
+  echo "         the build applies patches/ itself and fails if the patch does not apply" >&2
+fi
+rm -rf "$CHECK_DIR"
 
 echo "mt76 patched: 5 GHz ext-PA target power fix"
