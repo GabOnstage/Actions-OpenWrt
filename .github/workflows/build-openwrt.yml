@@ -15,8 +15,12 @@ on:
       version:
         description: 'OpenWrt version'
         required: true
-        default: 'snapshot'
+        default: 'v25.12.6'
         type: string
+
+permissions:
+  contents: write
+  actions: write
 
 env:
   REPO_URL: https://git.openwrt.org/openwrt/openwrt.git
@@ -93,11 +97,25 @@ jobs:
       id: compile
       run: |
         cd $BUILD_ROOT && echo "$(($(nproc)+1)) thread compile"
-        IGNORE_ERRORS=m make -j$(($(nproc)+1)) defconfig download clean world || IGNORE_ERRORS=m make -j1 defconfig download clean world V=s
+        make -j$(($(nproc)+1)) defconfig
+        make -j$(($(nproc)+1)) download || make -j1 download V=s
+        make -j$(($(nproc)+1)) world || make -j1 world V=s
         echo "status=success" >> $GITHUB_OUTPUT
         grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
         [ -s DEVICE_NAME ] && echo "DEVICE_NAME=$(cat DEVICE_NAME)" >> $GITHUB_ENV
         echo "FILE_DATE=$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+
+    - name: Verify the patched mt7615-common is in the build
+      run: |
+        KO="$(find "$BUILD_ROOT/build_dir" -type f -name mt7615-common.ko -path '*kmod-mt7615-common*' | head -n 1)"
+        if [ -z "$KO" ]; then
+          KO="$(find "$BUILD_ROOT/build_dir" -type f -name mt7615-common.ko | head -n 1)"
+        fi
+        echo "module: $KO"
+        test -n "$KO"
+        grep -qa ext_pa_5g_fixup_enable "$KO"
+        grep -qa ext_pa_5g_raw "$KO"
+        echo "OK: patched mt7615-common.ko is in the build"
 
     - name: Check space usage
       run: df -hT
@@ -132,7 +150,7 @@ jobs:
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Generate snapshot Release Tag
-      id: snapshottag 
+      id: snapshottag
       if: github.event.inputs.version == 'snapshot'
       run: |
         echo "release_tag=SNAPSHOT_$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT

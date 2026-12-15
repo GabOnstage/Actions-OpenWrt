@@ -1,4 +1,3 @@
-# Load luci-app-openclash
-
-git clone --depth 1 --branch master https://github.com/vernesong/OpenClash.git
-mv OpenClash/luci-app-openclash $BUILD_ROOT/package
+#!/bin/bash
+# Nothing to add here: the driver fix is a patch in prebuild-misc.sh.
+# (The stock file cloned OpenClash for the Banana Pi; that is not wanted here.)
